@@ -71,3 +71,5 @@ Le modèle n'a pas d'activité spontanée : le silence donne zéro activité. C'
 - **Musique de la banque :** enregistrements du domaine public ou sous CC0, issus de Wikimedia Commons. La licence de chaque fichier est notée dans `lab/stimuli.py` et dans `data/bank/bank.json`.
 
 Aucune donnée tierce n'est redistribuée ici : tout est téléchargé depuis sa source.
+
+Le code de ce dépôt est sous licence MIT (voir `LICENSE`). Les données et le modèle tiers gardent leurs propres licences (ci-dessus).
