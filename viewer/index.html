@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Drosophila Music Lab — visionneuse</title>
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#2a313c; --txt:#d6dde6; --dim:#8b96a5; --exc:#f0883e; --inh:#58a6ff; --ear:#3fb950; --acc:#d2a8ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.45 system-ui, sans-serif; height:100vh; display:grid;
+         grid-template-rows: auto 1fr 300px; grid-template-columns: 1fr 440px; grid-template-areas: "top top" "brain side" "plots side"; overflow:hidden; }
+  header { grid-area:top; display:flex; gap:10px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:wrap; }
+  header h1 { font-size:15px; margin:0 12px 0 0; font-weight:600; }
+  select, button { background:#21262d; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:5px 9px; font:inherit; }
+  button { cursor:pointer; min-width:44px; } button:hover { border-color:var(--dim); }
+  button:focus-visible, select:focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
+  #time { font-variant-numeric: tabular-nums; color:var(--dim); min-width:110px; }
+  #brain { grid-area:brain; position:relative; min-height:0; }
+  #brain { overflow:hidden; }
+  #brain canvas { position:absolute; inset:0; display:block; width:100%; height:100%; }
+  #legend { position:absolute; left:10px; bottom:10px; font-size:12px; color:var(--dim); background:#0e1116cc; padding:6px 8px; border-radius:6px; pointer-events:none; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin:0 4px 0 10px; vertical-align:middle; }
+  #hint { position:absolute; right:10px; top:10px; font-size:12px; color:var(--dim); pointer-events:none; }
+  aside { grid-area:side; border-left:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+  .tabs { display:flex; border-bottom:1px solid var(--line); }
+  .tabs button { flex:1; border:0; border-radius:0; background:transparent; padding:9px; color:var(--dim); }
+  .tabs button[aria-selected=true] { color:var(--txt); box-shadow: inset 0 -2px var(--acc); }
+  .pane { overflow:auto; padding:12px 14px; flex:1; display:none; } .pane.on { display:block; }
+  .pane h2 { font-size:16px; margin:4px 0 10px; } .pane h3 { font-size:14px; margin:14px 0 6px; color:var(--acc); }
+  .pane p { margin:0 0 10px; } .pane ol { padding-left:20px; margin:0 0 10px; }
+  .kv { display:grid; grid-template-columns: 110px 1fr; gap:3px 10px; font-size:13px; } .kv div:nth-child(odd){ color:var(--dim); }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; } td { padding:2px 4px; border-bottom:1px solid #222a33; }
+  td.e { color:var(--exc); text-align:right; } td.i { color:var(--inh); text-align:right; }
+  a { color:var(--acc); } .link { cursor:pointer; text-decoration:underline dotted; }
+  #plots { grid-area:plots; border-top:1px solid var(--line); position:relative; display:grid; overflow:hidden; grid-template-rows: 70px 1fr 60px; min-height:0; }
+  #plots > div { position:relative; min-height:0; overflow:hidden; }
+  #plots canvas { position:absolute; inset:0; width:100%; height:100%; display:block; cursor:crosshair; }
+  .lbl { position:absolute; z-index:1; left:6px; font-size:11px; color:var(--dim); pointer-events:none; background:#0e1116aa; padding:0 4px; }
+  .empty { color:var(--dim); padding:30px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Drosophila Music Lab</h1>
+  <label>Expérience <select id="run" aria-label="Expérience"></select></label>
+  <label>Son <select id="stim" aria-label="Stimulus"></select></label>
+  <button id="play" aria-label="Lecture / pause">▶</button>
+  <span id="time">0.00 s</span>
+  <audio id="audio" preload="auto"></audio>
+  <span style="color:var(--dim);font-size:12px;margin-left:auto">Données de simulation réelles · cerveau FlyWire v783 · oreille artificielle [A]</span>
+</header>
+<div id="brain"><canvas id="gl" aria-label="Vue 3D du cerveau"></canvas>
+  <div id="legend"><span class="dot" style="background:var(--exc)"></span>excitateur (ACh)<span class="dot" style="background:var(--inh)"></span>inhibiteur (GABA/Glu) [D]<span class="dot" style="background:var(--ear)"></span>oreille (JON)<span class="dot" style="background:#555"></span>autres neurones du cerveau</div>
+  <div id="hint">glisser : tourner · molette : zoom · clic : choisir un neurone actif</div>
+</div>
+<aside>
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-p="read">Lecture</button>
+    <button role="tab" aria-selected="false" data-p="neuron">Neurone</button>
+    <button role="tab" aria-selected="false" data-p="rank">Classement</button>
+  </div>
+  <div class="pane on" id="p-read"><div class="empty">Chargement…</div></div>
+  <div class="pane" id="p-neuron"><div class="empty">Cliquez un neurone (dans le cerveau ou sur le raster).</div></div>
+  <div class="pane" id="p-rank"><div class="empty">Pas de classement pour cette expérience.</div></div>
+</aside>
+<div id="plots">
+  <div style="position:relative"><canvas id="spec"></canvas><span class="lbl" style="top:2px">oreille : 64 canaux, 20 Hz (bas) → 20 kHz (haut)</span></div>
+  <div style="position:relative"><canvas id="raster"></canvas><span class="lbl" style="top:2px">raster : neurones du cerveau (haut, par distance à l'oreille) · neurones de l'oreille (bas, 25 %)</span></div>
+  <div style="position:relative"><canvas id="rate"></canvas><span class="lbl" style="top:2px"><span style="color:var(--ear)">entrée (Hz/JON)</span> · <span style="color:var(--acc)">cerveau (spikes/s)</span></span></div>
+</div>
+
+<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.170.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/" } }</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const $ = id => document.getElementById(id);
+const audio = $('audio');
+let B = null, runDir = null, order = [], rowOf = null, selected = -1, cursor = 0, nBrain = 0, nEar = 0;
+const BRAIN_FRAC = 0.75;
+// fractional [top, height] of a raster row: brain neurons share 75 % of the height, ear neurons 25 %
+function rowSpan(k) { const r = rowOf[k]; if (r < nBrain) return [r / nBrain * BRAIN_FRAC, BRAIN_FRAC / nBrain]; return [BRAIN_FRAC + (r - nBrain) / nEar * (1 - BRAIN_FRAC), (1 - BRAIN_FRAC) / nEar]; }
+function rowAt(f) { if (f < BRAIN_FRAC) return order[Math.min(nBrain - 1, Math.floor(f / BRAIN_FRAC * nBrain))]; return order[nBrain + Math.min(nEar - 1, Math.floor((f - BRAIN_FRAC) / (1 - BRAIN_FRAC) * nEar))]; }
+
+// ---------- 3D scene ----------
+const canvas = $('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0e1116);
+const camera = new THREE.PerspectiveCamera(45, 1, 1, 5000);
+camera.position.set(0, 0, 900);
+const controls = new OrbitControls(camera, canvas); controls.enableDamping = true;
+let brainXYZ = null, activePts = null, linkLines = null;
+
+async function loadBrain() {
+  const [buf] = await Promise.all([fetch('brain.bin').then(r => r.arrayBuffer())]);
+  brainXYZ = new Float32Array(buf);
+  for (let i = 0; i < brainXYZ.length; i += 3) { brainXYZ[i + 1] *= -1; brainXYZ[i + 2] *= -1; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(brainXYZ, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0x8090a0, size: 1.2, transparent: true, opacity: 0.12, depthWrite: false })));
+}
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  renderer.setSize(r.width, r.height, false); camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+  for (const c of ['spec', 'raster', 'rate']) { const e = $(c), b = e.getBoundingClientRect(); e.width = b.width * devicePixelRatio; e.height = b.height * devicePixelRatio; }
+  if (B) drawStatic();
+}
+addEventListener('resize', resize);
+
+const COL = { exc: new THREE.Color(0xf0883e), inh: new THREE.Color(0x58a6ff), ear: new THREE.Color(0x3fb950), oth: new THREE.Color(0xc9d1d9) };
+const kind = n => n.ear ? 'ear' : /gaba|glut/i.test(n.nt) ? 'inh' : /acetylcholine|ach/i.test(n.nt) ? 'exc' : 'oth';
+
+function buildActive() {
+  if (activePts) scene.remove(activePts);
+  const n = B.neurons.length, pos = new Float32Array(n * 3);
+  B.neurons.forEach((u, k) => { pos.set(brainXYZ.subarray(u.i * 3, u.i * 3 + 3), k * 3); });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  activePts = new THREE.Points(g, new THREE.PointsMaterial({ size: 7, vertexColors: true, sizeAttenuation: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  scene.add(activePts);
+  act = new Float32Array(n);
+}
+
+// ---------- activity replay ----------
+let act = null, lastT = 0, spikePtr = 0;
+const TAU = 40; // ms, display decay only (visual persistence of a spike)
+function lowerBound(arr, x) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; arr[m] < x ? lo = m + 1 : hi = m; } return lo; }
+function stepActivity(tms) {
+  if (!B) return;
+  if (tms < lastT || tms - lastT > 500) { act.fill(0); spikePtr = lowerBound(B.spikes.t, tms - 200); lastT = tms - 200; }
+  const decay = Math.exp(-(tms - lastT) / TAU);
+  for (let k = 0; k < act.length; k++) act[k] *= decay;
+  const T = B.spikes.t, N = B.spikes.n;
+  while (spikePtr < T.length && T[spikePtr] <= tms) { act[N[spikePtr]] = Math.min(act[N[spikePtr]] + 1, 3); spikePtr++; }
+  lastT = tms;
+  const c = activePts.geometry.attributes.color;
+  B.neurons.forEach((u, k) => {
+    const base = COL[kind(u)], a = 0.12 + Math.min(act[k], 1.5);
+    const s = k === selected ? 2.5 : 1;
+    c.setXYZ(k, base.r * a * s, base.g * a * s, base.b * a * s);
+  });
+  c.needsUpdate = true;
+}
+
+// ---------- 2D plots ----------
+function drawStatic() {
+  // spectrogram
+  const sc = $('spec'), sx = sc.getContext('2d', { willReadFrequently: true }), env = B.spectro.env, nc = env.length, nt = env[0].length;
+  const img = sx.createImageData(nt, nc);
+  let mx = 1; for (const r of env) for (const v of r) mx = Math.max(mx, v);
+  for (let c = 0; c < nc; c++) for (let t = 0; t < nt; t++) {
+    const v = env[c][t] / mx, o = ((nc - 1 - c) * nt + t) * 4;
+    img.data[o] = 40 + 200 * v; img.data[o + 1] = 30 + 120 * v * v; img.data[o + 2] = 60 + 80 * (1 - v); img.data[o + 3] = 255;
+  }
+  const off = new OffscreenCanvas(nt, nc); off.getContext('2d').putImageData(img, 0, 0);
+  sx.imageSmoothingEnabled = false; sx.clearRect(0, 0, sc.width, sc.height); sx.drawImage(off, 0, 0, sc.width, sc.height);
+  specImg = sx.getImageData(0, 0, sc.width, sc.height);
+  // raster
+  const rc = $('raster'), rx = rc.getContext('2d', { willReadFrequently: true }), W = rc.width, H = rc.height, dur = B.duration_s * 1000, nr = order.length;
+  rx.fillStyle = '#0e1116'; rx.fillRect(0, 0, W, H);
+  const T = B.spikes.t, N = B.spikes.n;
+  rx.fillStyle = '#2a313c'; rx.fillRect(0, BRAIN_FRAC * H, W, 1);
+  for (let s = 0; s < T.length; s++) {
+    const u = B.neurons[N[s]], [top, h] = rowSpan(N[s]); rx.fillStyle = kind(u) === 'ear' ? '#3fb950' : kind(u) === 'inh' ? '#58a6ff' : kind(u) === 'exc' ? '#f0883e' : '#c9d1d9';
+    rx.fillRect(T[s] / dur * W, top * H, Math.max(1, devicePixelRatio), Math.max(1, h * H - (h * H > 3 ? 1 : 0)));
+  }
+  rasterImg = rx.getImageData(0, 0, W, H);
+  // population rates
+  const pc = $('rate'), px = pc.getContext('2d', { willReadFrequently: true }); px.fillStyle = '#0e1116'; px.fillRect(0, 0, pc.width, pc.height);
+  for (const [key, col] of [['input_rate', '#3fb950'], ['down_rate', '#d2a8ff']]) {
+    const s = B.series[key]; const m = Math.max(1e-9, ...s); px.strokeStyle = col; px.lineWidth = devicePixelRatio; px.beginPath();
+    s.forEach((v, i) => { const x = i / s.length * pc.width, y = pc.height - 4 - v / m * (pc.height - 18); i ? px.lineTo(x, y) : px.moveTo(x, y); });
+    px.stroke();
+  }
+  rateImg = px.getImageData(0, 0, pc.width, pc.height);
+}
+let specImg, rasterImg, rateImg;
+function drawCursor(tms) {
+  const f = tms / (B.duration_s * 1000);
+  for (const [id, img] of [['spec', specImg], ['raster', rasterImg], ['rate', rateImg]]) {
+    const c = $(id), x = c.getContext('2d', { willReadFrequently: true }); x.putImageData(img, 0, 0);
+    x.fillStyle = '#ffffffcc'; x.fillRect(f * c.width, 0, devicePixelRatio, c.height);
+    if (id === 'raster' && selected >= 0) { const [top, h] = rowSpan(selected); x.strokeStyle = '#d2a8ff'; x.strokeRect(0, top * c.height, c.width, Math.max(h * c.height, 2)); }
+  }
+}
+for (const id of ['spec', 'raster', 'rate']) $(id).addEventListener('click', e => {
+  const r = e.target.getBoundingClientRect(), f = (e.clientX - r.left) / r.width;
+  audio.currentTime = f * B.duration_s;
+  if (id === 'raster') select(rowAt((e.clientY - r.top) / r.height));
+});
+
+// ---------- side panels ----------
+function md(t) {
+  return t.split('\n\n').map(b => {
+    b = b.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>').replace(/`(.+?)`/g, '<code>$1</code>');
+    if (b.startsWith('## ')) return `<h3>${b.slice(3)}</h3>`;
+    if (b.startsWith('# ')) return `<h2>${b.slice(2)}</h2>`;
+    if (/^\d+\. /m.test(b) && b.split('\n').every(l => /^\d+\. /.test(l))) return '<ol>' + b.split('\n').map(l => `<li>${l.replace(/^\d+\. /, '')}</li>`).join('') + '</ol>';
+    return `<p>${b.replace(/\n/g, '<br>')}</p>`;
+  }).join('');
+}
+const byGlobal = new Map();
+function select(k) {
+  selected = k; const u = B.neurons[k]; if (!u) return;
+  tab('neuron');
+  const row = (p) => { const a = byGlobal.get(p[0]); return `<tr><td>${a !== undefined ? `<span class="link" data-k="${a}">${p[1]}</span>` : p[1]}</td><td class="${p[2] < 0 ? 'i' : 'e'}">${p[2] > 0 ? '+' : ''}${p[2]}</td></tr>`; };
+  $('p-neuron').innerHTML = `<h2>${u.type || '(non typé)'}</h2>
+   <div class="kv"><div>classe</div><div>${u.cls || '—'}</div><div>côté</div><div>${u.side || '—'}</div>
+   <div>transmetteur</div><div>${u.nt || '—'} <span style="color:var(--dim)">(prédit [D])</span></div>
+   <div>distance oreille</div><div>${u.hop} synapse(s)</div><div>taux moyen</div><div>${u.rate} Hz</div>
+   <div>FlyWire</div><div><a href="https://codex.flywire.ai/app/cell_details?root_id=${u.root}&dataset=fafb" target="_blank" rel="noopener">${u.root}</a></div></div>
+   <h3>Principales entrées</h3><table>${u.inp.map(row).join('')}</table>
+   <h3>Principales sorties</h3><table>${u.out.map(row).join('')}</table>
+   <p style="color:var(--dim);font-size:12px;margin-top:10px">Nombre de synapses × signe (vert/orange = excitateur, bleu = inhibiteur). Les noms soulignés sont actifs dans cette expérience : cliquez pour suivre le signal. Potentiel de membrane : non enregistré dans cette version.</p>`;
+  $('p-neuron').querySelectorAll('.link').forEach(a => a.onclick = () => select(+a.dataset.k));
+  drawLinks(u);
+}
+function drawLinks(u) {
+  if (linkLines) scene.remove(linkLines);
+  const pts = [], cols = [], p0 = brainXYZ.subarray(u.i * 3, u.i * 3 + 3);
+  for (const [lst, isOut] of [[u.inp, false], [u.out, true]]) for (const p of lst) {
+    pts.push(...p0, ...brainXYZ.subarray(p[0] * 3, p[0] * 3 + 3));
+    const c = p[2] < 0 ? COL.inh : COL.exc; cols.push(c.r, c.g, c.b, c.r * 0.3, c.g * 0.3, c.b * 0.3);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  linkLines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8 })); scene.add(linkLines);
+}
+function tab(p) { document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.p === p)); document.querySelectorAll('.pane').forEach(e => e.classList.toggle('on', e.id === 'p-' + p)); }
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => tab(b.dataset.p));
+
+// picking
+const ray = new THREE.Raycaster(); ray.params.Points.threshold = 6;
+canvas.addEventListener('pointerdown', e => { canvas._d = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', e => {
+  if (!activePts || Math.hypot(e.clientX - canvas._d[0], e.clientY - canvas._d[1]) > 4) return;
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
+  const hit = ray.intersectObject(activePts)[0]; if (hit) select(hit.index);
+});
+
+// ---------- loading ----------
+let runs = [];
+async function init() {
+  await loadBrain(); resize();
+  try { runs = await fetch('../runs/index.json').then(r => r.json()); } catch { $('p-read').innerHTML = '<div class="empty">Aucune expérience. Lancez par exemple : <code>uv run python run.py bank:synthetic</code></div>'; return; }
+  runs.reverse();
+  $('run').innerHTML = runs.map((r, i) => `<option value="${i}">${r.dir}</option>`).join('');
+  $('run').onchange = () => pickRun(+$('run').value); pickRun(0);
+}
+async function pickRun(i) {
+  const r = runs[i]; runDir = '../runs/' + r.dir;
+  $('stim').innerHTML = r.items.map(n => `<option>${n}</option>`).join('');
+  $('stim').onchange = () => pickStim($('stim').value);
+  $('p-rank').innerHTML = r.ranking ? md(await fetch(runDir + '/ranking.md').then(x => x.text())) : '<div class="empty">Pas de classement pour cette expérience (un seul son).</div>';
+  pickStim(r.items[0]);
+}
+async function pickStim(name) {
+  audio.pause(); $('play').textContent = '▶'; selected = -1; if (linkLines) scene.remove(linkLines);
+  B = await fetch(`${runDir}/${name}/bundle.json`).then(r => r.json());
+  byGlobal.clear(); B.neurons.forEach((u, k) => byGlobal.set(u.i, k));
+  order = B.neurons.map((u, k) => k).sort((a, b) => (B.neurons[a].ear - B.neurons[b].ear) || (B.neurons[a].hop - B.neurons[b].hop) || (B.neurons[b].rate - B.neurons[a].rate));
+  rowOf = new Int32Array(order.length); order.forEach((k, r) => rowOf[k] = r);
+  nBrain = B.neurons.filter(u => !u.ear).length; nEar = order.length - nBrain;
+  audio.src = `${runDir}/${name}/stimulus.wav`; audio.currentTime = 0;
+  $('p-read').innerHTML = md(B.text); tab('read');
+  buildActive(); lastT = 0; spikePtr = 0; resize();
+}
+$('play').onclick = () => { if (audio.paused) { audio.play(); $('play').textContent = '❚❚'; } else { audio.pause(); $('play').textContent = '▶'; } };
+audio.onended = () => $('play').textContent = '▶';
+addEventListener('keydown', e => { if (e.code === 'Space' && e.target.tagName !== 'SELECT') { e.preventDefault(); $('play').click(); } });
+
+function loop() {
+  requestAnimationFrame(loop); controls.update();
+  if (B) { const t = audio.currentTime * 1000; stepActivity(t); drawCursor(t); $('time').textContent = `${(t / 1000).toFixed(2)} / ${B.duration_s.toFixed(0)} s`; }
+  renderer.render(scene, camera);
+}
+init(); loop();
+</script>
+</body>
+</html>
